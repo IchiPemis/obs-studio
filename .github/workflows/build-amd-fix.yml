@@ -1,0 +1,79 @@
+# Test build: OBS-Studio-Rust 1.1.1 plus only the AMD encoder fix from PR #7728.
+# The steps are copied from the project's release-rust.yaml (Windows x64 only, unsigned).
+name: Build AMD fix
+on:
+  push:
+    branches: [amd-fix-build]
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Windows x64
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 240
+    env:
+      OBS_RUST_VERSION: 1.1.2-amdfix
+      SOLDR_CODEGEN_BACKEND: auto
+    steps:
+      - name: Get the official 1.1.1 source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: obs-rust/obs-studio
+          ref: obs-studio-rust-v1.1.1
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Add the AMD fix
+        shell: bash
+        run: |
+          set -euo pipefail
+          fix=48a069caa74453583869ddb4b1388745a7857168
+          file=plugins/obs-ffmpeg/texture-amf.cpp.hpp
+          git fetch --no-tags https://github.com/IchiPemis/obs-studio.git "$fix"
+          git checkout "$fix" -- "$file"
+          git diff --cached --stat
+          test "$(git diff --cached --name-only)" = "$file"
+          test "$(grep -c 'std::addressof(dst) != std::addressof(src)' "$file")" = 2
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+        with:
+          save-cache: false
+
+      - name: Set up soldr
+        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d
+        with:
+          job-status: ${{ job.status }}
+          version: 0.9.69
+          build-cache: false
+          verify-compile-cache: warn
+          prebuild-deps-flags: --release
+          save-cache-remote: 'false'
+          shims: true
+          solo-toolchain-cache: false
+
+      - name: Build
+        uses: ./.github/actions/build-obs
+        with:
+          rustLibobs: 'ON'
+          target: x64
+          config: RelWithDebInfo
+
+      - name: Package
+        uses: ./.github/actions/package-obs
+        with:
+          target: x64
+          config: RelWithDebInfo
+          package: false
+
+      - name: Upload
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: OBS-Rust-AMD-fix-windows-x64
+          path: |
+            build_x64/obs-studio-*-windows-x64.zip
+            !build_x64/*symbols*
+          if-no-files-found: error
+          retention-days: 14
